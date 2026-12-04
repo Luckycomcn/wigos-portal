@@ -48,28 +48,28 @@
         </fieldset>
         <p v-if="invalidRange" role="alert">{{ t('search.advanced.invalidRange') }}</p>
       </form>
+      <section v-if="mode === 'map'" class="area-controls">
+        <div class="area-controls__actions">
+          <el-button :type="mapWidget?.drawingArea ? 'default' : 'primary'" :disabled="!mapWidget" @click="toggleAreaDrawing">
+            {{ t(mapWidget?.drawingArea ? 'map.cancelAreaDrawing' : mapWidget?.selectedArea ? 'map.reselectArea' : 'map.selectArea') }}
+          </el-button>
+        </div>
+        <p v-if="mapWidget?.drawingArea" role="status">{{ t('map.areaDrawHint') }}</p>
+        <form class="area-controls__coordinates" @submit.prevent="applyArea">
+          <div class="range-filter__grid">
+            <label><span>{{ t('search.advanced.longitudeFrom') }}</span><input v-model="areaCoordinates.west" type="number" step="any" required /></label>
+            <label><span>{{ t('search.advanced.longitudeTo') }}</span><input v-model="areaCoordinates.east" type="number" step="any" required /></label>
+            <label><span>{{ t('search.advanced.latitudeFrom') }}</span><input v-model="areaCoordinates.south" type="number" step="any" required /></label>
+            <label><span>{{ t('search.advanced.latitudeTo') }}</span><input v-model="areaCoordinates.north" type="number" step="any" required /></label>
+          </div>
+          <p v-if="invalidArea" role="alert">{{ t('map.areaInvalid') }}</p>
+          <div class="area-controls__actions" style="justify-content: space-between;">
+            <el-button size="small" v-if="mapWidget?.selectedArea" @click="mapWidget?.setSelectedArea()">{{ t('map.clearArea') }}</el-button>
+            <el-button native-type="submit" type="primary" size="small">{{ t('map.applyArea') }}</el-button>
+          </div>
+        </form>
+      </section>
     </aside>
-    <section v-if="mode === 'map'" class="area-controls">
-      <div class="area-controls__actions">
-        <el-button :type="mapWidget?.drawingArea ? 'default' : 'primary'" :disabled="!mapWidget" @click="toggleAreaDrawing">
-          {{ t(mapWidget?.drawingArea ? 'map.cancelAreaDrawing' : mapWidget?.selectedArea ? 'map.reselectArea' : 'map.selectArea') }}
-        </el-button>
-      </div>
-      <p v-if="mapWidget?.drawingArea" role="status">{{ t('map.areaDrawHint') }}</p>
-      <form v-if="mapWidget?.selectedArea" class="area-controls__coordinates" @submit.prevent="applyArea">
-        <div class="range-filter__grid">
-          <label><span>{{ t('search.advanced.longitudeFrom') }}</span><input v-model="areaCoordinates.west" type="number" step="any" required /></label>
-          <label><span>{{ t('search.advanced.longitudeTo') }}</span><input v-model="areaCoordinates.east" type="number" step="any" required /></label>
-          <label><span>{{ t('search.advanced.latitudeFrom') }}</span><input v-model="areaCoordinates.south" type="number" step="any" required /></label>
-          <label><span>{{ t('search.advanced.latitudeTo') }}</span><input v-model="areaCoordinates.north" type="number" step="any" required /></label>
-        </div>
-        <p v-if="invalidArea" role="alert">{{ t('map.areaInvalid') }}</p>
-        <div class="area-controls__actions" style="justify-content: space-between;">
-          <el-button size="small" v-if="mapWidget?.selectedArea" @click="mapWidget?.setSelectedArea()">{{ t('map.clearArea') }}</el-button>
-          <el-button native-type="submit" type="primary" size="small">{{ t('map.applyArea') }}</el-button>
-        </div>
-      </form>
-    </section>
     </div>
     <section class="results-card" :aria-busy="showMapCount ? mapCount === undefined && !mapCountFailed : loading">
       <header class="results-header">
