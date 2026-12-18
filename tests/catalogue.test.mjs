@@ -91,8 +91,8 @@ assert.equal(multiSearchParams.get('filter'), "properties.title LIKE 'station'")
 assert.equal(multiSearchParams.get('facilityType.id'), 'airFixed|airMobile')
 assert.equal(multiSearchParams.get('observations.observedProperty.id'), '210|216')
 assert.equal(multiSearchParams.get('territories.territory.id'), 'CHE')
-assert.equal(multiSearchParams.get('observations.programAffiliations.reportingStatus.id'), 'operational|partlyOperational')
-assert.equal(multiSearchParams.get('offset'), '25')
+assert.equal(multiSearchParams.has('observations.programAffiliations.reportingStatus.id'), false)
+assert.equal(multiSearchParams.has('offset'), false, 'Apply pagination after local status filtering')
 const unmappedSample = { ...sample, geometry: null }
 assert.equal(api.featureToRow(unmappedSample), null)
 assert.equal(api.featureToRow(unmappedSample, true).id, sample.id)
@@ -117,6 +117,28 @@ assert.equal(report.territoryAssignments[0].from, '2024-08-09T00:00:00Z')
 assert.equal(report.territoryAssignments[0].to, '..')
 assert.equal(report.observations[0].variableId, 216)
 assert.equal(report.observations[0].configurations[0].to, '..')
+const zadoi = api.featureToReport({
+  ...sample, id: '0-20000-0-56018', time: { interval: ['2020-01-01', '..'] },
+  properties: {
+    ...sample.properties, title: 'ZADOI',
+    observations: [
+      { programAffiliations: [
+        { programAffiliation: { id: 'RBSNs' }, reportingStatus: { id: 'closed' } },
+        { programAffiliation: { id: 'RBON' }, reportingStatus: { id: 'operational' } },
+      ] },
+      { programAffiliations: [
+        { programAffiliation: { id: 'GBON' } },
+        { programAffiliation: { id: 'GBON' } },
+        { programAffiliation: { id: 'RBON' } },
+        { programAffiliation: { id: 'RBON' }, reportingStatus: { id: 'operational' } },
+        { programAffiliation: { id: 'RBON' }, reportingStatus: { id: 'partlyOperational' } },
+      ] },
+    ],
+  },
+})
+assert.deepEqual(zadoi.programs.map(({ id, statuses }) => [id, statuses]), [
+  ['RBSNs', ['Closed']], ['RBON', ['Operational', 'Partly operational']], ['GBON', []],
+])
 assert.equal((await downloads.fetchDownloadRecord(sample.id)).id, sample.id)
 assert.deepEqual(await downloads.fetchDownloadRecord(sample.id), sample)
 api.clearWigosCache()
@@ -252,7 +274,7 @@ const areaStatusStations = [
 let areaStatusRequests = 0
 globalThis.fetch = async url => {
   areaStatusRequests++
-  assert.equal(new URL(url).searchParams.has(api.REPORTING_STATUS_FIELD), false)
+  assert.equal(new URL(url).searchParams.has('observations.programAffiliations.reportingStatus.id'), false)
   return new Response(JSON.stringify({
     features: areaStatusStations, numberMatched: areaStatusStations.length, numberReturned: areaStatusStations.length,
   }))
@@ -271,15 +293,51 @@ assert.deepEqual(await areaWithStatuses([]), ['open', 'closed', 'silent'])
 assert.equal(areaStatusRequests, 1)
 
 maps.clearMapCache(); api.clearWigosCache()
+const beijing = {
+  ...sample, id: '0-20000-0-54511',
+  geometry: { type: 'Point', coordinates: [116.283333, 39.933333] },
+  time: { interval: ['1841-01-01', '..'] },
+  properties: { title: 'BEIJING', facilityType: { id: 'landFixed' } },
+}
+const closedBeijing = {
+  ...beijing, id: '0-20000-0-00001',
+  properties: {
+    ...beijing.properties,
+    observations: [{ programAffiliations: [{ reportingStatus: { id: 'closed' } }] }],
+  },
+}
+globalThis.fetch = async url => {
+  const request = new URL(url)
+  assert.equal(request.searchParams.has('observations.programAffiliations.reportingStatus.id'), false)
+  assert.equal(request.searchParams.has('properties'), false)
+  if (request.pathname.endsWith(beijing.id)) return new Response(JSON.stringify(beijing))
+  const features = [closedBeijing, beijing]
+  return new Response(JSON.stringify({ features, numberMatched: features.length, numberReturned: features.length }))
+}
+const beijingQuery = { types: ['landFixed'], reportingStatuses: ['operational'] }
+const beijingBounds = [116, 39, 117, 40]
+const beijingResults = await Promise.all([
+  api.searchFacilities({ ...beijingQuery, q: 'Beijing', limit: 1, full: false }),
+  api.searchFacilities({ ...beijingQuery, q: beijing.id }),
+  maps.loadFilteredMap({ ...beijingQuery, q: 'Beijing', bbox: beijingBounds }, () => {}),
+  maps.loadFilteredMap({ ...beijingQuery, q: beijing.id, bbox: beijingBounds }, () => {}),
+  maps.loadFilteredMap({ ...beijingQuery, bbox: beijingBounds }, () => {}, { areaRows: true }),
+])
+for (const result of beijingResults) {
+  assert.deepEqual(Array.from(result.features, feature => feature.id), [beijing.id])
+}
+assert.equal(beijingResults[0].numberMatched, 1)
+
+maps.clearMapCache(); api.clearWigosCache()
 const elevations = [
   { ...sample, id: 'below', geometry: { type: 'Point', coordinates: [0.5, 0.5, 99] } },
   { ...sample, id: 'at-min', geometry: { type: 'Point', coordinates: [0.5, 0.5, 100] } },
   { ...sample, id: 'at-max', geometry: { type: 'Point', coordinates: [0.5, 0.5, 200] } },
   { ...sample, id: 'missing', geometry: { type: 'Point', coordinates: [0.5, 0.5] } },
-]
+].map(feature => ({ ...feature, time: { interval: ['2020-01-01', '..'] } }))
 globalThis.fetch = async url => {
   const params = new URL(url).searchParams
-  assert.equal(params.get('observations.programAffiliations.reportingStatus.id'), 'operational')
+  assert.equal(params.has('observations.programAffiliations.reportingStatus.id'), false)
   assert.equal(params.get('bbox'), '0,0,1,1')
   return new Response(JSON.stringify({ features: elevations, numberMatched: elevations.length, numberReturned: elevations.length }))
 }

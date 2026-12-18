@@ -53,9 +53,9 @@
             <dd>{{ report.territories.join(', ') || '—' }} </dd>
             <dt>{{ $t('stationReport.coordinates') }}</dt><dd>{{ coords }}</dd>
             <dt>{{ $t('stationReport.dateEstablished') }}</dt><dd>{{ report.established || '—' }}</dd>
-            <dt>{{ $t('stationReport.dateClosed') }}</dt><dd>{{ report.closed || $t('stationReport.stillOperational') }}</dd>
-            <dt>{{ $t('stationReport.declaredStatus') }}</dt><dd>{{ report.status }}</dd>
-            <dt>{{ $t('stationReport.assessedStatus') }}</dt><dd>{{ report.status }}</dd>
+            <dt>{{ $t('stationReport.dateClosed') }}</dt><dd>{{ report.closed || $t('stationReport.unspecified') }}</dd>
+            <dt>{{ $t('stationReport.declaredStatus') }}</dt><dd>{{ $t('stationReport.statusUnavailable') }}</dd>
+            <dt>{{ $t('stationReport.assessedStatus') }}</dt><dd>{{ $t('stationReport.statusUnavailable') }}</dd>
             <dt v-if="report.description">{{ $t('stationReport.siteDescription') }}</dt>
             <dd v-if="report.description">{{ report.description }}</dd>
           </dl>
@@ -82,9 +82,9 @@
         <table class="grid">
           <tr><th>{{ $t('stationReport.thProgramme') }}</th><th>{{ $t('stationReport.thDeclaredStatus') }}</th></tr>
           <tr v-for="program in report.programs" :key="program.id">
-            <td>{{ program.title }}</td><td>{{ program.status }}</td>
+            <td>{{ program.title }}</td><td>{{ program.statuses.join(', ') || $t('stationReport.statusUnavailable') }}</td>
           </tr>
-          <tr v-if="!report.programs.length"><td colspan="3">{{ $t('stationReport.noPrograms') }}</td></tr>
+          <tr v-if="!report.programs.length"><td colspan="2">{{ $t('stationReport.noPrograms') }}</td></tr>
         </table>
       </section>
 

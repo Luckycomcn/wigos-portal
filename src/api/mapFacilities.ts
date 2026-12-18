@@ -3,7 +3,7 @@ import { facilityTypes } from '../data/wmdrCodes'
 import {
   WIGOS_COLLECTION_URL, buildItemsUrl, queryFeatures, searchFacilities,
   resolveFacilityTypeId, resolveProgramId, resolveTerritoryId, resolveRegionId,
-  REPORTING_STATUS_FIELD, hasElevationFilter, matchesElevation, matchesAreaReportingStatus,
+  hasElevationFilter, matchesElevation, matchesReportingStatus,
   type WigosFeature, type WigosBbox, type WigosItemsQuery, type WigosFeatureCollection, type FacilitySearchParams,
 } from './wigos'
 
@@ -129,22 +129,22 @@ async function liveMap(query: FacilitySearchParams, progress: MapProgress, areaR
   // type so every returned point still has its correct type/colour, even when
   // the record is new and absent from the static snapshot.
   const typeIds = query.types?.length ? values(query.types, resolveFacilityTypeId) : facilityTypes.map(t => t.id)
-  const reportingStatuses = [...new Set(query.reportingStatuses ?? [])].sort()
+  const reportingStatuses = query.reportingStatuses?.filter(Boolean) ?? []
+  const fullRecords = areaRows || reportingStatuses.length > 0
   const axes: [string, string[]][] = [
     ['facilityType.id', typeIds],
     ['observations.programAffiliations.programAffiliation.id', values(query.programs, resolveProgramId)],
     ['territories.territory.id', values(query.territories, resolveTerritoryId)],
     ['observations.observedProperty.id', [...new Set((query.variables ?? []).map(String))].sort()],
     ['wmoRegion.id', values(query.regions, resolveRegionId)],
-    [REPORTING_STATUS_FIELD, areaRows ? [] : reportingStatuses],
   ]
   const keyword = query.q?.trim() ?? ''
   const exactId = areaRows && keyword.startsWith('0-') ? keyword : ''
   const title = exactId ? '' : keyword
   const matchesArea = (feature: WigosFeature) => inBbox(feature, query.bbox) &&
     matchesElevation(feature, query) && (!exactId || feature.id === exactId) &&
-    (!areaRows || matchesAreaReportingStatus(feature, reportingStatuses))
-  const key = JSON.stringify([WIGOS_COLLECTION_URL, title, axes, areaRows])
+    matchesReportingStatus(feature, reportingStatuses)
+  const key = JSON.stringify([WIGOS_COLLECTION_URL, title, axes, fullRecords])
   const cached = regionCache.find(c => c.key === key && c.expires > Date.now() && contains(c.bbox, query.bbox))
   if (cached) {
     const features = cached.result.features.filter(matchesArea)
@@ -158,7 +158,7 @@ async function liveMap(query: FacilitySearchParams, progress: MapProgress, areaR
   let loaded = 0, total = 0
   const missing = new Set<string>()
   await pool(branches, async filters => {
-    const base: WigosItemsQuery = { bbox: box, filter: title ? `properties.title LIKE '${title.toLowerCase().replace(/'/g, "''")}'` : undefined, filters, properties: areaRows ? undefined : ['title'], sortby: 'title', signal: query.signal }
+    const base: WigosItemsQuery = { bbox: box, filter: title ? `properties.title LIKE '${title.toLowerCase().replace(/'/g, "''")}'` : undefined, filters, properties: fullRecords ? undefined : ['title'], sortby: 'title', signal: query.signal }
     const first = await compactPage({ ...base, limit: 1000 })
     const expected = first.numberMatched
     if (!Number.isInteger(expected) || expected < 0) throw new Error('Invalid catalogue map count')
@@ -175,7 +175,7 @@ async function liveMap(query: FacilitySearchParams, progress: MapProgress, areaR
         ids.add(f.id)
         if (!inBbox(f)) { missing.add(f.id); continue }
         if (!found.has(f.id)) {
-          const properties = areaRows ? f.properties : { title: f.properties.title }
+          const properties = fullRecords ? f.properties : { title: f.properties.title }
           const feature = { ...f, properties: { ...properties, facilityType: { id: filters['facilityType.id']! } }, mapSummary: true }
           found.set(f.id, feature)
           if (matchesArea(feature)) delta.push(feature)

@@ -329,9 +329,19 @@ export function featureTerritoryNames(feature: WigosFeature): string[] {
   return featureTerritoryIds(feature).map((id) => territoryById[id] ?? id)
 }
 
-export function featurePrograms(feature: WigosFeature): { id: string; title: string; status: StationStatus }[] {
-  const status = featureStatus(feature)
-  return featureProgramIds(feature).map((id) => ({ id, title: programTitle(id), status }))
+export function featurePrograms(feature: WigosFeature): WigosReport['programs'] {
+  const programs = new Map<string, Set<StationStatus>>()
+  for (const observation of feature.properties.observations ?? []) {
+    for (const affiliation of observation.programAffiliations ?? []) {
+      const id = affiliation.programAffiliation?.id
+      if (!id) continue
+      const statuses = programs.get(id) ?? new Set<StationStatus>()
+      programs.set(id, statuses)
+      const code = affiliation.reportingStatus?.id ?? ''
+      if (Object.hasOwn(reportingStatusLabels, code)) statuses.add(reportingStatusLabels[code])
+    }
+  }
+  return Array.from(programs, ([id, statuses]) => ({ id, title: programTitle(id), statuses: [...statuses] }))
 }
 
 export function featureToStation(feature: WigosFeature): Station | null {
@@ -445,9 +455,8 @@ export interface WigosReport {
   elevation?: number
   established?: string
   closed?: string
-  status: StationStatus
   created?: string
-  programs: { id: string; title: string; status: StationStatus }[]
+  programs: { id: string; title: string; statuses: StationStatus[] }[]
   observations: ReportObservation[]
   contacts: ReportContact[]
   links: { rel?: string; title?: string; type?: string; href: string }[]
@@ -468,7 +477,6 @@ function formatAddress(address: NonNullable<WigosContact['addresses']>[number]):
 
 export function featureToReport(feature: WigosFeature): WigosReport {
   const coords = featureCoordinates(feature)
-  const status = featureStatus(feature)
   const territories = featureTerritoryNames(feature)
   const observations: ReportObservation[] = (feature.properties.observations ?? []).map((observation) => {
     const rawId = observation.observedProperty?.id
@@ -512,7 +520,6 @@ export function featureToReport(feature: WigosFeature): WigosReport {
     elevation: coords?.elevation,
     established: featureEstablished(feature) || undefined,
     closed: featureClosed(feature) || undefined,
-    status,
     created: feature.properties.created,
     programs: featurePrograms(feature),
     observations,
@@ -597,8 +604,6 @@ function cqlLiteral(value: string): string {
   return `'${value.replace(/'/g, "''")}'`
 }
 
-export const REPORTING_STATUS_FIELD = 'observations.programAffiliations.reportingStatus.id'
-
 const reportingStatusLabels: Record<string, StationStatus> = {
   operational: 'Operational',
   partlyOperational: 'Partly operational',
@@ -620,7 +625,7 @@ export function areaReportingStatuses(feature: WigosFeature): StationStatus[] {
   return [hasInterval ? featureStatus(feature) : 'Unknown']
 }
 
-export function matchesAreaReportingStatus(feature: WigosFeature, ids: string[]) {
+export function matchesReportingStatus(feature: WigosFeature, ids: string[]) {
   return !ids.length || areaReportingStatuses(feature).some(status =>
     ids.some(id => reportingStatusLabels[id] === status),
   )
@@ -634,12 +639,6 @@ export function matchesElevation(feature: WigosFeature, query: FacilitySearchPar
   if (!hasElevationFilter(query)) return true
   const elevation = featureCoordinates(feature)?.elevation
   return elevation !== undefined && elevation >= (query.minElevation ?? -Infinity) && elevation <= (query.maxElevation ?? Infinity)
-}
-
-function matchesReportingStatus(feature: WigosFeature, statuses: string[]) {
-  return !statuses.length || Boolean(feature.properties.observations?.some(observation =>
-    observation.programAffiliations?.some(affiliation => statuses.includes(affiliation.reportingStatus?.id ?? '')),
-  ))
 }
 
 function featureMatches(
@@ -710,7 +709,6 @@ export async function searchFacilities(params: FacilitySearchParams = {}): Promi
     'territories.territory.id': resolveFilterValues(territories, resolveTerritoryId),
     'observations.observedProperty.id': [...new Set(variables)],
     'wmoRegion.id': resolveFilterValues(regions, resolveRegionId),
-    [REPORTING_STATUS_FIELD]: reportingStatuses,
   }
 
   const query: WigosItemsQuery = {
@@ -719,16 +717,18 @@ export async function searchFacilities(params: FacilitySearchParams = {}): Promi
     bbox: params.bbox,
     filter: candidate ? `properties.title LIKE ${cqlLiteral(candidate.toLowerCase())}` : undefined,
     sortby: params.sortby ?? 'title',
-    properties: params.full === false ? ['title'] : undefined,
+    properties: params.full === false && !reportingStatuses.length ? ['title'] : undefined,
     filters: Object.fromEntries(Object.entries(filters).map(([field, values]) => [field, values.join('|')])),
     signal: params.signal,
     timeoutMs: params.timeoutMs ?? 40000,
   }
-  if (hasElevationFilter(params)) {
-    // Elevation is the third coordinate, with no server-side range query.
+  if (hasElevationFilter(params) || reportingStatuses.length) {
+    // Apply local filters before pagination so date-based matches count too.
     const result = await queryFeaturesPaged(query, Infinity, 500)
     if (new Set(result.features.map(feature => feature.id)).size !== result.numberMatched) throw new Error('Incomplete catalogue pagination')
-    const matches = result.features.filter(feature => matchesElevation(feature, params))
+    const matches = result.features.filter(feature =>
+      matchesElevation(feature, params) && matchesReportingStatus(feature, reportingStatuses),
+    )
     const offset = params.offset ?? 0
     const features = matches.slice(offset, offset + (params.limit ?? 25))
     return {
